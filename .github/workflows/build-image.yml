@@ -1,0 +1,60 @@
+name: Build Dragon OS image
+
+on:
+  workflow_dispatch:
+    inputs:
+      password:
+        description: "Password for user 'dragon' (leave empty to generate one)"
+        required: false
+        default: ""
+      enable_ssh:
+        description: "Enable SSH on the image (true/false)"
+        required: false
+        default: "false"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Locate sources
+        run: |
+          if [ -f dragon-os-source.zip ]; then
+            unzip -q dragon-os-source.zip -d src
+            echo "ROOT=src/dragon-os" >> "$GITHUB_ENV"
+          else
+            echo "ROOT=." >> "$GITHUB_ENV"
+          fi
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support parted dosfstools e2fsprogs xz-utils curl openssl
+
+      - name: Unit tests
+        run: |
+          python3 -m unittest discover -s "$ROOT/dragon/tests"
+          python3 -m unittest discover -s "$ROOT/fire-ai/tests"
+          sh "$ROOT/fire-chrome/tests/test_launcher.sh"
+
+      - name: Build image
+        env:
+          DRAGON_PASSWORD: ${{ inputs.password }}
+          DRAGON_ENABLE_SSH: ${{ inputs.enable_ssh == 'true' && '1' || '0' }}
+        run: sudo -E "$ROOT/image/build-image.sh"
+
+      - name: Compress
+        run: |
+          xz -T0 -6 "$ROOT/dragon-os.img"
+          ls -lh "$ROOT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dragon-os-image
+          path: |
+            ${{ env.ROOT }}/dragon-os.img.xz
+            ${{ env.ROOT }}/dragon-os-credentials.txt
+          compression-level: 0
+          retention-days: 14
